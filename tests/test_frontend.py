@@ -101,3 +101,20 @@ def test_sidebar_navigation_switches_to_selected_section_page(monkeypatch):
     assert not app.exception
     assert app.session_state["study_space"] == "My PDFs"
     assert app.title[0].value == "📄 Study library"
+
+
+def test_ui_preview_renders_without_calling_the_api(monkeypatch):
+    monkeypatch.setenv("UI_PREVIEW_MODE", "true")
+
+    def reject_api_call(*args, **kwargs):
+        raise AssertionError("API must not be called in preview mode")
+
+    monkeypatch.setattr(requests, "request", reject_api_call)
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "frontend" / "app.py"))
+
+    app.run(timeout=30)
+
+    assert not app.exception
+    assert app.title[0].value == "Welcome back, Srija"
+    assert len(app.metric) == 4
+    assert any("UI preview only" in message.value for message in app.info)

@@ -4,10 +4,21 @@ import os
 import requests
 import streamlit as st
 import pandas as pd
+from streamlit.errors import StreamlitSecretNotFoundError
 
 API_BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8000").rstrip("/")
 
 st.set_page_config(page_title="EduMate AI", page_icon="📚", layout="wide")
+
+
+def is_preview_mode():
+    value = os.getenv("UI_PREVIEW_MODE")
+    if value is None:
+        try:
+            value = st.secrets.get("UI_PREVIEW_MODE")
+        except StreamlitSecretNotFoundError:
+            value = None
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
 
 def api_call(method, path, *, authenticated=True, **kwargs):
@@ -230,7 +241,7 @@ def establish_demo_session():
     st.session_state.user = result["user"]
 
 
-def dashboard():
+def dashboard(*, preview_data=None):
     first_name = st.session_state.user["full_name"].split()[0]
     if first_name == "Demo":
         first_name = "Srija"
@@ -244,6 +255,7 @@ def dashboard():
         type="primary",
         width="stretch",
         key="dashboard-add-pdfs",
+        disabled=preview_data is not None,
         on_click=navigate_to_study_space,
         args=("My PDFs",),
     )
@@ -252,10 +264,11 @@ def dashboard():
         icon=":material/chat:",
         width="stretch",
         key="dashboard-ask-pdfs",
+        disabled=preview_data is not None,
         on_click=navigate_to_study_space,
         args=("Ask my PDFs",),
     )
-    data = api_call("GET", "/api/tutor/progress")
+    data = preview_data if preview_data is not None else api_call("GET", "/api/tutor/progress")
     if not data:
         return
     metrics = st.columns(4)
@@ -545,7 +558,14 @@ def notes_page():
 
 
 def main():
-    if not st.session_state.get("token"):
+    preview_mode = is_preview_mode()
+    if preview_mode:
+        st.session_state.user = {
+            "full_name": "Srija",
+            "email": "preview@edumate.ai",
+        }
+        st.session_state["study_space"] = "Dashboard"
+    elif not st.session_state.get("token"):
         establish_demo_session()
     with st.sidebar.container(key="sidebar-brand"):
         st.markdown("### :material/school: EduMate AI")
@@ -589,11 +609,47 @@ def main():
                     type="primary" if current_page == page_name else "secondary",
                     width="stretch",
                     key=f"sidebar-nav-{page_key}",
+                    disabled=preview_mode and page_name != "Dashboard",
                     on_click=navigate_to_study_space,
                     args=(page_name,),
                 )
     page = st.session_state["study_space"]
-    if page == "Dashboard":
+    if preview_mode:
+        st.info(
+            "UI preview only: dashboard values are sample data. Sign-in, PDFs, tutoring, "
+            "quizzes, notes, and saved progress need a deployed API."
+        )
+        if page == "Dashboard":
+            dashboard(
+                preview_data={
+                    "total_documents": 3,
+                    "total_questions": 24,
+                    "total_quizzes_completed": 4,
+                    "learning_progress": 68,
+                    "activity": [
+                        {"date": "Mon", "questions": 3},
+                        {"date": "Tue", "questions": 5},
+                        {"date": "Wed", "questions": 2},
+                        {"date": "Thu", "questions": 6},
+                        {"date": "Fri", "questions": 4},
+                        {"date": "Sat", "questions": 3},
+                        {"date": "Sun", "questions": 1},
+                    ],
+                    "quiz_results": [
+                        {"attempt": "Quiz 1", "score": 60},
+                        {"attempt": "Quiz 2", "score": 80},
+                        {"attempt": "Quiz 3", "score": 70},
+                        {"attempt": "Quiz 4", "score": 90},
+                    ],
+                    "recent_documents": [
+                        {"filename": "Sample physics notes.pdf", "status": "sample"}
+                    ],
+                    "recent_conversations": [
+                        {"content": "Sample tutor conversation · preview only"}
+                    ],
+                }
+            )
+    elif page == "Dashboard":
         dashboard()
     elif page == "My PDFs":
         documents_page()

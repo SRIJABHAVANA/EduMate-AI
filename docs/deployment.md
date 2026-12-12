@@ -32,6 +32,14 @@ Deploy `frontend/app.py` using Streamlit Community Cloud or another Streamlit-ca
 3. Add no provider keys to the frontend. The frontend calls the API; all LLM secrets remain on the backend.
 4. Add the Streamlit origin to backend `CORS_ORIGINS`, redeploy, and check browser network requests for CORS errors.
 
+For a UI-only Community Cloud preview with no API deployment, set this in the app's Secrets field:
+
+```toml
+UI_PREVIEW_MODE = "true"
+```
+
+Preview mode shows clearly labeled sample dashboard data and disables backend-dependent actions. It does not provide sign-in, PDF processing, tutoring, quizzes, notes, or saved progress. Remove this setting only after a public API is available and `API_BASE_URL` is configured.
+
 The local demo-session endpoint is only for loopback development and is disabled whenever `ENVIRONMENT=production`. Keep the production environment set explicitly; do not expose the development API to a network.
 
 For other hosting providers, use Python 3.11, install `requirements.txt`, run `streamlit run frontend/app.py --server.address 0.0.0.0 --server.port $PORT`, and provide `API_BASE_URL` as a secret/environment variable.
