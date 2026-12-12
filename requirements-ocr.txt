@@ -1,0 +1,3 @@
+-r requirements.txt
+pdf2image>=1.17,<2.0
+pytesseract>=0.3.13,<1.0

@@ -1,0 +1,103 @@
+from pathlib import Path
+from types import SimpleNamespace
+
+import requests
+from streamlit.testing.v1 import AppTest
+
+
+def test_quiz_form_does_not_reuse_the_answer_state_key(monkeypatch):
+    monkeypatch.setattr(
+        requests,
+        "request",
+        lambda *args, **kwargs: SimpleNamespace(ok=True, status_code=200, json=lambda: []),
+    )
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "frontend" / "app.py"))
+    app.session_state["token"] = "test-token"
+    app.session_state["user"] = {"full_name": "Demo Student", "email": "demo@example.com"}
+    app.session_state["study_space"] = "Quiz studio"
+    app.session_state["active_quiz"] = {
+        "attempt_id": 1,
+        "questions": [{"question": "Question?", "options": ["A", "B", "C", "D"]}],
+    }
+    app.session_state["quiz_answers"] = {}
+
+    app.run(timeout=30)
+
+    assert not app.exception
+    assert len(app.form) == 2
+
+
+def test_quiz_generator_does_not_send_an_empty_topic(monkeypatch):
+    requests_made = []
+
+    def fake_request(method, url, **kwargs):
+        requests_made.append((method, url))
+        return SimpleNamespace(ok=True, status_code=200, json=lambda: [])
+
+    monkeypatch.setattr(requests, "request", fake_request)
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "frontend" / "app.py"))
+    app.session_state["token"] = "test-token"
+    app.session_state["user"] = {"full_name": "Demo Student", "email": "demo@example.com"}
+    app.session_state["study_space"] = "Quiz studio"
+
+    app.run()
+    next(button for button in app.button if button.label == "Generate quiz").click().run()
+
+    assert not app.exception
+    assert not any(method == "POST" and url.endswith("/api/tutor/quiz") for method, url in requests_made)
+    assert any("at least 2 non-space characters" in warning.value for warning in app.warning)
+
+
+def test_dashboard_renders_in_both_themes(monkeypatch):
+    progress = {
+        "total_documents": 2,
+        "total_questions": 8,
+        "total_quizzes_completed": 1,
+        "learning_progress": 75,
+        "activity": [{"date": "2025-01-01", "questions": 3}],
+        "quiz_results": [{"attempt": "Quiz 1", "score": 80}],
+        "recent_documents": [{"filename": "physics.pdf", "status": "ready"}],
+        "recent_conversations": [{"content": "Explain Newton's rings"}],
+    }
+    monkeypatch.setattr(
+        requests,
+        "request",
+        lambda *args, **kwargs: SimpleNamespace(
+            ok=True,
+            status_code=200,
+            json=lambda: progress,
+        ),
+    )
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "frontend" / "app.py"))
+    app.session_state["token"] = "test-token"
+    app.session_state["user"] = {"full_name": "Demo Student", "email": "demo@example.com"}
+    app.session_state["study_space"] = "Dashboard"
+
+    app.run()
+    assert not app.exception
+    assert len(app.metric) == 4
+    assert app.title[0].value == "Welcome back, Srija"
+
+    app.selectbox[0].select("Dark").run()
+    assert not app.exception
+    assert len(app.metric) == 4
+
+
+def test_sidebar_navigation_switches_to_selected_section_page(monkeypatch):
+    def fake_request(method, url, **kwargs):
+        payload = {} if url.endswith("/api/tutor/progress") else []
+        return SimpleNamespace(ok=True, status_code=200, json=lambda: payload)
+
+    monkeypatch.setattr(requests, "request", fake_request)
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "frontend" / "app.py"))
+    app.session_state["token"] = "test-token"
+    app.session_state["user"] = {"full_name": "Demo Student", "email": "demo@example.com"}
+    app.session_state["study_space"] = "Dashboard"
+
+    app.run(timeout=30)
+    assert not app.exception
+    next(button for button in app.button if button.label == "My PDFs").click().run(timeout=30)
+
+    assert not app.exception
+    assert app.session_state["study_space"] == "My PDFs"
+    assert app.title[0].value == "📄 Study library"
