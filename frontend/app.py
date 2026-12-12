@@ -6,7 +6,16 @@ import streamlit as st
 import pandas as pd
 from streamlit.errors import StreamlitSecretNotFoundError
 
-API_BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8000").rstrip("/")
+
+try:
+    API_BASE_URL = os.getenv("API_BASE_URL") or st.secrets.get(
+        "API_BASE_URL", "http://localhost:8000"
+    )
+except StreamlitSecretNotFoundError:
+    API_BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8000")
+
+API_BASE_URL = API_BASE_URL.rstrip("/")
+
 
 st.set_page_config(page_title="EduMate AI", page_icon="📚", layout="wide")
 
