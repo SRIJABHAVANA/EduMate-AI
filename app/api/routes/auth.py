@@ -1,3 +1,4 @@
+import os
 import secrets
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -43,7 +44,14 @@ def anonymous_session(request: Request, db: Session = Depends(get_db)):
     settings = get_settings()
     client_host = request.client.host if request.client else ""
     is_local_client = client_host in {"127.0.0.1", "::1"} or settings.environment.lower() == "test"
-    if not settings.demo_login_enabled or settings.environment.lower() == "production" or not is_local_client:
+    internal_key = os.getenv("STREAMLIT_INTERNAL_API_KEY", "")
+    supplied_key = request.headers.get("X-Streamlit-Internal-Key", "")
+    is_internal_client = bool(internal_key) and secrets.compare_digest(supplied_key, internal_key)
+    if (
+        not settings.demo_login_enabled
+        or (settings.environment.lower() == "production" and not is_internal_client)
+        or not (is_local_client or is_internal_client)
+    ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Anonymous session is unavailable")
 
     user = User(

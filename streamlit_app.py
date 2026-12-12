@@ -14,6 +14,8 @@ os.environ.setdefault("LLM_MODEL", "gemini-3.8-flash")
 os.environ.setdefault("API_BASE_URL", f"http://127.0.0.1:{os.getenv('PORT', '8501')}")
 if not os.environ.get("SECRET_KEY"):
     os.environ["SECRET_KEY"] = secrets.token_urlsafe(48)
+if not os.environ.get("STREAMLIT_INTERNAL_API_KEY"):
+    os.environ["STREAMLIT_INTERNAL_API_KEY"] = secrets.token_urlsafe(32)
 
 
 def load_api_app() -> FastAPI:

@@ -52,6 +52,10 @@ def api_call(method, path, *, authenticated=True, **kwargs):
     headers = kwargs.pop("headers", {})
     if authenticated and st.session_state.get("token"):
         headers["Authorization"] = f"Bearer {st.session_state.token}"
+    if path == "/api/auth/anonymous-session":
+        internal_api_key = os.getenv("STREAMLIT_INTERNAL_API_KEY")
+        if internal_api_key:
+            headers["X-Streamlit-Internal-Key"] = internal_api_key
     try:
         response = requests.request(
             method,

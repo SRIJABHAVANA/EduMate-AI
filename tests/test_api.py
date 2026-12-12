@@ -69,6 +69,30 @@ def test_anonymous_sessions_get_separate_user_data(client):
     assert second_progress.json()["total_documents"] == 0
 
 
+def test_streamlit_internal_key_allows_anonymous_session_in_production(client, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api.routes import auth
+
+    internal_key = "private-streamlit-test-key"
+    monkeypatch.setenv("STREAMLIT_INTERNAL_API_KEY", internal_key)
+    monkeypatch.setattr(
+        auth,
+        "get_settings",
+        lambda: SimpleNamespace(demo_login_enabled=True, environment="production"),
+    )
+
+    denied = client.post("/api/auth/anonymous-session")
+    accepted = client.post(
+        "/api/auth/anonymous-session",
+        headers={"X-Streamlit-Internal-Key": internal_key},
+    )
+
+    assert denied.status_code == 404
+    assert accepted.status_code == 200
+    assert accepted.json()["user"]["full_name"] == "Srija"
+
+
 def test_ai_provider_errors_return_a_clear_gateway_error(client, monkeypatch):
     from google.api_core.exceptions import NotFound
 
