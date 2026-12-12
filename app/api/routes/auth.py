@@ -38,6 +38,25 @@ def login(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get
     return TokenResponse(access_token=create_access_token(user.email), user=user)
 
 
+@router.post("/anonymous-session", response_model=TokenResponse)
+def anonymous_session(request: Request, db: Session = Depends(get_db)):
+    settings = get_settings()
+    client_host = request.client.host if request.client else ""
+    is_local_client = client_host in {"127.0.0.1", "::1"} or settings.environment.lower() == "test"
+    if not settings.demo_login_enabled or settings.environment.lower() == "production" or not is_local_client:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Anonymous session is unavailable")
+
+    user = User(
+        email=f"guest-{secrets.token_urlsafe(24)}@sessions.edumate.ai",
+        full_name="Srija",
+        password_hash=hash_password(secrets.token_urlsafe(32)),
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return TokenResponse(access_token=create_access_token(user.email), user=user)
+
+
 @router.post("/demo-session", response_model=TokenResponse)
 def demo_session(request: Request, db: Session = Depends(get_db)):
     settings = get_settings()

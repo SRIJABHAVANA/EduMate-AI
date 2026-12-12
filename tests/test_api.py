@@ -16,6 +16,22 @@ def test_openapi_exposes_learning_routes(client):
     assert "/api/documents/{document_id}/file" in paths
 
 
+def test_api_can_be_mounted_under_streamlit_prefix():
+    from app.main import create_api_app
+    from fastapi.testclient import TestClient
+    from starlette.applications import Starlette
+    from starlette.routing import Mount
+
+    mounted_app = Starlette(routes=[Mount("/api", app=create_api_app(api_prefix=""))])
+    with TestClient(mounted_app) as mounted_client:
+        response = mounted_client.get("/api/health")
+        duplicate_prefix = mounted_client.get("/api/api/health")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+    assert duplicate_prefix.status_code == 404
+
+
 def test_local_demo_session_skips_sign_in_but_keeps_api_authentication(client):
     session = client.post("/api/auth/demo-session")
     assert session.status_code == 200
@@ -27,6 +43,30 @@ def test_local_demo_session_skips_sign_in_but_keeps_api_authentication(client):
         headers={"Authorization": f"Bearer {body['access_token']}"},
     )
     assert response.status_code == 200
+
+
+def test_anonymous_sessions_get_separate_user_data(client):
+    first = client.post("/api/auth/anonymous-session")
+    second = client.post("/api/auth/anonymous-session")
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    first_session = first.json()
+    second_session = second.json()
+    assert first_session["user"]["email"] != second_session["user"]["email"]
+
+    first_progress = client.get(
+        "/api/tutor/progress",
+        headers={"Authorization": f"Bearer {first_session['access_token']}"},
+    )
+    second_progress = client.get(
+        "/api/tutor/progress",
+        headers={"Authorization": f"Bearer {second_session['access_token']}"},
+    )
+    assert first_progress.status_code == 200
+    assert second_progress.status_code == 200
+    assert first_progress.json()["total_documents"] == 0
+    assert second_progress.json()["total_documents"] == 0
 
 
 def test_ai_provider_errors_return_a_clear_gateway_error(client, monkeypatch):

@@ -21,6 +21,24 @@ def is_preview_mode():
     return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
 
+def missing_provider_setting():
+    provider = os.getenv("LLM_PROVIDER", "gemini").strip().lower()
+    setting_name = {
+        "gemini": "GOOGLE_API_KEY",
+        "openai": "OPENAI_API_KEY",
+        "llama": "LLM_BASE_URL",
+    }.get(provider)
+    if setting_name is None:
+        return None
+    value = os.getenv(setting_name)
+    if value is None:
+        try:
+            value = st.secrets.get(setting_name)
+        except StreamlitSecretNotFoundError:
+            value = None
+    return setting_name if not str(value or "").strip() else None
+
+
 def api_call(method, path, *, authenticated=True, **kwargs):
     headers = kwargs.pop("headers", {})
     if authenticated and st.session_state.get("token"):
@@ -230,10 +248,10 @@ def style(theme):
     )
 
 
-def establish_demo_session():
-    result = api_call("POST", "/api/auth/demo-session", authenticated=False)
+def establish_anonymous_session():
+    result = api_call("POST", "/api/auth/anonymous-session", authenticated=False)
     if not result:
-        st.error("Could not start the local demo session. Check that the EduMate API is running, then retry.")
+        st.error("Could not start your study session. Check the backend connection, then retry.")
         if st.button("Retry connection"):
             st.rerun()
         st.stop()
@@ -248,6 +266,9 @@ def dashboard(*, preview_data=None):
     with st.container(key="dashboard-hero"):
         st.title(f"Welcome back, {first_name}")
         st.markdown("Your learning, at a glance.")
+    data = preview_data if preview_data is not None else api_call("GET", "/api/tutor/progress")
+    if not data:
+        return
     actions = st.columns(2)
     actions[0].button(
         "Add study PDFs",
@@ -264,13 +285,16 @@ def dashboard(*, preview_data=None):
         icon=":material/chat:",
         width="stretch",
         key="dashboard-ask-pdfs",
-        disabled=preview_data is not None,
+        disabled=preview_data is not None or not data["total_documents"],
         on_click=navigate_to_study_space,
         args=("Ask my PDFs",),
     )
-    data = preview_data if preview_data is not None else api_call("GET", "/api/tutor/progress")
-    if not data:
-        return
+    if not preview_data and not data["total_documents"]:
+        st.info(
+            "Upload and process a PDF to unlock questions, quizzes, and revision notes.",
+            title="Start with a study PDF",
+            icon=":material/upload_file:",
+        )
     metrics = st.columns(4)
     metric_cards = (
         ("dashboard-metric-documents", "PDFs", data["total_documents"]),
@@ -364,68 +388,137 @@ def navigate_to_study_space(page):
 
 
 def documents_page():
-    st.title("📄 Study library")
-    st.write("Upload searchable PDFs. EduMate extracts page-aware text and builds a private search index for your account.")
-    files = st.file_uploader("Drop PDFs here or browse", type=["pdf"], accept_multiple_files=True)
-    if files and st.button("Upload and process PDFs", type="primary"):
-        payload = [("files", (file.name, file.getvalue(), "application/pdf")) for file in files]
-        results = api_call("POST", "/api/documents", files=payload)
-        if results:
-            for item in results:
+    st.title("Study library", icon=":material/menu_book:")
+    st.caption("Upload PDFs to build a searchable, page-aware study library.")
+    st.session_state.setdefault("upload_widget_generation", 0)
+    with st.container(border=True):
+        st.subheader("Add study PDFs")
+        st.write("Upload text-based PDFs. Each file is indexed before it can be searched.")
+        files = st.file_uploader(
+            "Choose PDF files",
+            type=["pdf"],
+            accept_multiple_files=True,
+            key=f"study-pdf-uploader-{st.session_state.upload_widget_generation}",
+        )
+        if files:
+            st.caption(f"{len(files)} PDF(s) selected.")
+            if st.button("Upload and index PDFs", type="primary", icon=":material/upload_file:"):
+                payload = [("files", (file.name, file.getvalue(), "application/pdf")) for file in files]
+                with st.spinner("Uploading PDFs and building searchable indexes..."):
+                    results = api_call("POST", "/api/documents", files=payload)
+                if results is not None:
+                    st.session_state.last_upload_results = results
+                    st.session_state.upload_widget_generation += 1
+                    st.rerun()
+    if st.session_state.get("last_upload_results") is not None:
+        with st.container(border=True):
+            st.subheader("Latest upload")
+            for item in st.session_state.last_upload_results:
                 if item["status"] == "ready":
                     st.success(f"{item['filename']} · {item['page_count']} pages · ready")
                 else:
                     st.error(f"{item['filename']} · processing failed: {item['error_message']}")
     documents = api_call("GET", "/api/documents")
-    if not documents:
+    if documents is None:
         return
+    if not documents:
+        st.info(
+            "Your study library is empty. Add a PDF above to ask questions and create revision materials.",
+            title="No PDFs yet",
+            icon=":material/library_books:",
+        )
+        return
+    st.subheader("Your PDFs")
     for document in documents:
         with st.container(border=True):
             col1, col2, col3, col4 = st.columns([4, 1, 1, 1])
-            col1.markdown(f"**{document['filename']}**  \n{document['page_count']} pages · {document['status']}")
+            col1.markdown(f"**{document['filename']}**  \n{document['page_count']} pages")
             metadata = document.get("metadata") or {}
             details = [metadata.get(key) for key in ("title", "author") if metadata.get(key)]
             if details:
                 col1.caption(" · ".join(details))
             if document.get("error_message"):
                 col1.caption(document["error_message"])
-            preview = download_call(f"/api/documents/{document['id']}/file")
-            if preview:
-                col2.download_button("Download", preview, file_name=document["filename"], key=f"download-{document['id']}")
-            if document["status"] == "ready":
-                col3.caption("Indexed")
+            status = document["status"]
+            if status == "ready":
+                col2.badge("Ready", icon=":material/check_circle:", color="green")
+                col3.caption("Searchable")
+            elif status == "failed":
+                col2.badge("Failed", icon=":material/error:", color="red")
+            else:
+                col2.badge("Processing", icon=":material/schedule:", color="orange")
             if col4.button("Delete", key=f"delete-{document['id']}"):
                 if api_call("DELETE", f"/api/documents/{document['id']}") is not None:
                     st.rerun()
-            with st.expander("Preview PDF"):
-                if preview:
-                    encoded_pdf = base64.b64encode(preview).decode("ascii")
-                    st.iframe(
-                        f"data:application/pdf;base64,{encoded_pdf}",
-                        height=600,
-                        alt=f"Preview of {document['filename']}",
-                    )
+            preview = st.expander("Preview and download", on_change="rerun")
+            if preview.open:
+                with preview:
+                    pdf_data = download_call(f"/api/documents/{document['id']}/file")
+                    if pdf_data is not None:
+                        st.download_button(
+                            "Download PDF",
+                            pdf_data,
+                            file_name=document["filename"],
+                            key=f"download-{document['id']}",
+                            icon=":material/download:",
+                        )
+                        encoded_pdf = base64.b64encode(pdf_data).decode("ascii")
+                        st.iframe(
+                            f"data:application/pdf;base64,{encoded_pdf}",
+                            height=600,
+                            alt=f"Preview of {document['filename']}",
+                        )
+
+
+def ready_documents(documents):
+    return [document for document in documents if document["status"] == "ready"]
+
+
+def require_searchable_documents(documents, key):
+    if documents is None:
+        return None
+    ready = ready_documents(documents)
+    if ready:
+        return ready
+    st.info(
+        "Upload and process a PDF before using this feature.",
+        title="No searchable PDFs yet",
+        icon=":material/upload_file:",
+    )
+    st.button(
+        "Open study library",
+        icon=":material/library_books:",
+        key=f"{key}-open-library",
+        on_click=navigate_to_study_space,
+        args=("My PDFs",),
+    )
+    return None
 
 
 def select_documents(documents, key):
-    ready = [document for document in (documents or []) if document["status"] == "ready"]
     return st.multiselect(
         "Use study documents",
-        options=ready,
+        options=documents,
         format_func=lambda document: document["filename"],
         key=key,
     )
 
 
 def tutor_page(general=False):
-    st.title("💬 " + ("General AI tutor" if general else "Ask your PDFs"))
+    page_title = "General AI tutor" if general else "Ask your PDFs"
+    page_icon = ":material/smart_toy:" if general else ":material/forum:"
+    st.title(page_title, icon=page_icon)
     st.caption("Choose a level and language. Document answers include supporting PDF pages.")
     level = st.selectbox("Explanation level", ["beginner", "intermediate", "advanced"], index=1)
     language = st.selectbox("Answer language", ["English", "Telugu"], index=0)
-    documents = api_call("GET", "/api/documents")
     selected = []
     if not general:
-        selected = select_documents(documents, "ask-documents")
+        documents = api_call("GET", "/api/documents")
+        ready = require_searchable_documents(documents, "ask-pdfs")
+        if ready is None:
+            return
+        selected = select_documents(ready, "ask-documents")
+        st.caption("Leave the document picker empty to search all ready PDFs.")
     if "tutor_messages" not in st.session_state:
         st.session_state.tutor_messages = []
     for message in st.session_state.tutor_messages:
@@ -446,7 +539,8 @@ def tutor_page(general=False):
             "level": level,
             "language": language,
         }
-        result = api_call("POST", endpoint, json=payload)
+        with st.spinner("Searching your PDFs and preparing an answer..." if not general else "Preparing your answer..."):
+            result = api_call("POST", endpoint, json=payload)
         if result:
             st.session_state.conversation_id = result["conversation_id"]
             answer = result["answer"]
@@ -460,9 +554,13 @@ def tutor_page(general=False):
 
 
 def quiz_page():
-    st.title("🧠 Quiz studio")
+    st.title("Quiz studio", icon=":material/quiz:")
     documents = api_call("GET", "/api/documents")
-    selected = select_documents(documents, "quiz-documents")
+    ready = require_searchable_documents(documents, "quiz")
+    if ready is None:
+        return
+    selected = select_documents(ready, "quiz-documents")
+    st.caption("Choose the PDFs to use, or leave the selection empty to use all ready PDFs.")
     with st.form("quiz_generator"):
         topic = st.text_input("Topic", placeholder="e.g. Photosynthesis", max_chars=255, required=True)
         count = st.selectbox("Number of questions", [5, 10, 20])
@@ -473,19 +571,21 @@ def quiz_page():
         if len(normalized_topic) < 2:
             st.warning("Enter a quiz topic with at least 2 non-space characters.")
         else:
-            result = api_call(
-                "POST",
-                "/api/tutor/quiz",
-                json={
-                    "topic": normalized_topic,
-                    "document_ids": [item["id"] for item in selected],
-                    "count": count,
-                    "difficulty": difficulty,
-                },
-            )
+            with st.spinner("Creating your quiz..."):
+                result = api_call(
+                    "POST",
+                    "/api/tutor/quiz",
+                    json={
+                        "topic": normalized_topic,
+                        "document_ids": [item["id"] for item in selected],
+                        "count": count,
+                        "difficulty": difficulty,
+                    },
+                )
             if result:
                 st.session_state.active_quiz = result
                 st.session_state.quiz_answer_values = {}
+                st.session_state.pop("last_quiz_result", None)
     quiz = st.session_state.get("active_quiz")
     if quiz:
         quiz_answer_values = st.session_state.setdefault("quiz_answer_values", {})
@@ -506,38 +606,72 @@ def quiz_page():
             if -1 in answers:
                 st.warning("Please answer every question before submitting.")
             else:
-                result = api_call("POST", f"/api/tutor/quiz/{quiz['attempt_id']}/submit", json={"answers": answers})
+                with st.spinner("Checking your answers..."):
+                    result = api_call(
+                        "POST",
+                        f"/api/tutor/quiz/{quiz['attempt_id']}/submit",
+                        json={"answers": answers},
+                    )
                 if result:
-                    st.success(f"Score: {result['score']} / {result['total']} ({result['percentage']:.0f}%)")
-                    for index, item in enumerate(result["review"], start=1):
-                        st.write(f"**{index}. Correct option {item['correct_answer'] + 1}.** {item['explanation']}")
+                    st.session_state.last_quiz_result = result
                     st.session_state.pop("active_quiz", None)
                     st.session_state.pop("quiz_answer_values", None)
+                    st.rerun()
+    quiz_result = st.session_state.get("last_quiz_result")
+    if quiz_result:
+        with st.container(border=True):
+            st.success(
+                f"Score: {quiz_result['score']} / {quiz_result['total']} "
+                f"({quiz_result['percentage']:.0f}%)",
+                title="Quiz complete",
+                icon=":material/emoji_events:",
+            )
+            st.subheader("Answer review")
+            for index, item in enumerate(quiz_result["review"], start=1):
+                st.write(f"**{index}. Correct option {item['correct_answer'] + 1}.** {item['explanation']}")
 
 
 def notes_page():
-    st.title("📝 Notes & flashcards")
+    st.title("Notes & flashcards", icon=":material/sticky_note_2:")
     documents = api_call("GET", "/api/documents")
-    selected = select_documents(documents, "notes-documents")
-    topic = st.text_input("Study topic", placeholder="e.g. Cell structure")
-    col1, col2, col3 = st.columns(3)
+    ready = require_searchable_documents(documents, "notes")
+    if ready is None:
+        return
+    selected = select_documents(ready, "notes-documents")
+    st.caption("Choose the PDFs to use, or leave the selection empty to use all ready PDFs.")
+    topic = st.text_input("Study topic", placeholder="e.g. Cell structure", max_chars=255)
+    col1, col2, col3 = st.columns(3, vertical_alignment="bottom")
     if col1.button("Generate exam notes", type="primary"):
-        result = api_call(
-            "POST",
-            "/api/tutor/notes",
-            json={"topic": topic, "document_ids": [item["id"] for item in selected]},
-        )
-        if result:
-            st.session_state.generated_notes = result["notes"]
+        normalized_topic = topic.strip()
+        if len(normalized_topic) < 2:
+            st.warning("Enter a study topic with at least 2 non-space characters.")
+        else:
+            with st.spinner("Writing exam notes..."):
+                result = api_call(
+                    "POST",
+                    "/api/tutor/notes",
+                    json={"topic": normalized_topic, "document_ids": [item["id"] for item in selected]},
+                )
+            if result:
+                st.session_state.generated_notes = result["notes"]
     count = col2.number_input("Cards", min_value=1, max_value=30, value=10)
     if col3.button("Create flashcards"):
-        result = api_call(
-            "POST",
-            "/api/tutor/flashcards",
-            json={"topic": topic, "document_ids": [item["id"] for item in selected], "count": int(count)},
-        )
-        if result:
-            st.success(f"Created {len(result)} flashcards.")
+        normalized_topic = topic.strip()
+        if len(normalized_topic) < 2:
+            st.warning("Enter a study topic with at least 2 non-space characters.")
+        else:
+            with st.spinner("Creating flashcards..."):
+                result = api_call(
+                    "POST",
+                    "/api/tutor/flashcards",
+                    json={
+                        "topic": normalized_topic,
+                        "document_ids": [item["id"] for item in selected],
+                        "count": int(count),
+                    },
+                )
+            if result:
+                st.success(f"Created {len(result)} flashcards.")
     if st.session_state.get("generated_notes"):
         st.markdown(st.session_state.generated_notes)
     cards = api_call("GET", "/api/tutor/flashcards")
@@ -566,11 +700,15 @@ def main():
         }
         st.session_state["study_space"] = "Dashboard"
     elif not st.session_state.get("token"):
-        establish_demo_session()
+        establish_anonymous_session()
     with st.sidebar.container(key="sidebar-brand"):
         st.markdown("### :material/school: EduMate AI")
         st.caption("YOUR PERSONAL STUDY SPACE")
-        st.markdown(f"**{st.session_state.user['email']}**")
+        user_email = st.session_state.user["email"]
+        if user_email.endswith("@sessions.edumate.ai"):
+            st.markdown("**Private study session**")
+        else:
+            st.markdown(f"**{user_email}**")
     with st.sidebar.container(key="sidebar-appearance"):
         st.caption("APPEARANCE")
         theme = st.selectbox(
@@ -582,25 +720,27 @@ def main():
     with st.sidebar.container(key="sidebar-navigation"):
         current_page = st.session_state.setdefault("study_space", "Dashboard")
         sections = [
-            ("🏠 HOME", [("Dashboard", ":material/dashboard:")]),
-            ("📚 LIBRARY", [("My PDFs", ":material/menu_book:")]),
+            ("Home", ":material/home:", [("Dashboard", ":material/dashboard:")]),
+            ("Library", ":material/library_books:", [("My PDFs", ":material/menu_book:")]),
             (
-                "✨ LEARN",
+                "Learn",
+                ":material/auto_awesome:",
                 [
                     ("Ask my PDFs", ":material/forum:"),
                     ("General tutor", ":material/smart_toy:"),
                 ],
             ),
             (
-                "🧠 PRACTICE",
+                "Practice",
+                ":material/psychology:",
                 [
                     ("Quiz studio", ":material/quiz:"),
                     ("Notes & cards", ":material/sticky_note_2:"),
                 ],
             ),
         ]
-        for section, pages in sections:
-            st.markdown(f"#### {section}")
+        for section, section_icon, pages in sections:
+            st.markdown(f"#### {section_icon} {section}")
             for page_name, icon in pages:
                 page_key = page_name.lower().replace(" ", "-").replace("&", "and")
                 st.button(
@@ -619,6 +759,11 @@ def main():
             "UI preview only: dashboard values are sample data. Sign-in, PDFs, tutoring, "
             "quizzes, notes, and saved progress need a deployed API."
         )
+    else:
+        missing_setting = missing_provider_setting()
+        if missing_setting:
+            st.warning(f"AI actions need `{missing_setting}` in the Streamlit app's Secrets.")
+    if preview_mode:
         if page == "Dashboard":
             dashboard(
                 preview_data={

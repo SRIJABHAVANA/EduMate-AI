@@ -17,37 +17,40 @@ logger = logging.getLogger(__name__)
 settings = get_settings()
 
 
-@asynccontextmanager
-async def lifespan(_: FastAPI):
-    settings.storage_dir.mkdir(parents=True, exist_ok=True)
-    Base.metadata.create_all(bind=engine)
-    yield
+def create_api_app(*, api_prefix: str = "/api") -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        settings.storage_dir.mkdir(parents=True, exist_ok=True)
+        Base.metadata.create_all(bind=engine)
+        yield
+
+    api = FastAPI(
+        title=settings.app_name,
+        description="A document-grounded AI study companion with LangGraph learning workflows.",
+        version="1.0.0",
+        lifespan=lifespan,
+    )
+    api.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origin_list,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    api.include_router(auth.router, prefix=api_prefix)
+    api.include_router(documents.router, prefix=api_prefix)
+    api.include_router(tutor.router, prefix=api_prefix)
+
+    @api.get("/health", tags=["health"])
+    def health():
+        return {"status": "ok", "service": settings.app_name}
+
+    @api.exception_handler(SQLAlchemyError)
+    async def database_error_handler(_: Request, exc: SQLAlchemyError):
+        logger.exception("Database request failed", exc_info=exc)
+        return JSONResponse(status_code=500, content={"detail": "A database operation failed"})
+
+    return api
 
 
-app = FastAPI(
-    title=settings.app_name,
-    description="A document-grounded AI study companion with LangGraph learning workflows.",
-    version="1.0.0",
-    lifespan=lifespan,
-)
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.cors_origin_list,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-app.include_router(auth.router, prefix="/api")
-app.include_router(documents.router, prefix="/api")
-app.include_router(tutor.router, prefix="/api")
-
-
-@app.get("/health", tags=["health"])
-def health():
-    return {"status": "ok", "service": settings.app_name}
-
-
-@app.exception_handler(SQLAlchemyError)
-async def database_error_handler(_: Request, exc: SQLAlchemyError):
-    logger.exception("Database request failed", exc_info=exc)
-    return JSONResponse(status_code=500, content={"detail": "A database operation failed"})
+app = create_api_app()
