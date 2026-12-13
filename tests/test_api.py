@@ -7,6 +7,19 @@ def test_health_and_authentication_required(client):
     assert response.status_code == 401
 
 
+def test_groq_is_supported_as_an_openai_compatible_provider():
+    from app.core.config import Settings
+
+    settings = Settings(
+        llm_provider="groq",
+        llm_model="openai/gpt-oss-20b",
+        llm_base_url="https://api.groq.com/openai/v1",
+        llm_api_key="test-key",
+    )
+
+    assert settings.llm_provider == "groq"
+
+
 def test_openapi_exposes_learning_routes(client):
     schema = client.get("/openapi.json")
     assert schema.status_code == 200
@@ -113,6 +126,28 @@ def test_ai_provider_errors_return_a_clear_gateway_error(client, monkeypatch):
 
     assert response.status_code == 502
     assert "Verify the configured model and API key" in response.json()["detail"]
+
+
+def test_ai_provider_quota_errors_return_an_actionable_rate_limit(client, monkeypatch):
+    from google.api_core.exceptions import ResourceExhausted
+
+    from app.api.routes import tutor
+
+    session = client.post("/api/auth/demo-session").json()
+    headers = {"Authorization": f"Bearer {session['access_token']}"}
+
+    def quota_exceeded(_state):
+        raise ResourceExhausted("You exceeded your current quota")
+
+    monkeypatch.setattr(tutor.tutor_graph, "invoke", quota_exceeded)
+    response = client.post(
+        "/api/tutor/explain",
+        headers=headers,
+        json={"question": "Explain gravity"},
+    )
+
+    assert response.status_code == 429
+    assert "Google AI quota exceeded" in response.json()["detail"]
 
 
 def test_registration_login_and_progress(client):

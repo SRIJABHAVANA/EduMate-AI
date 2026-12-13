@@ -27,7 +27,7 @@ def get_chat_model() -> BaseChatModel:
         )
 
     if not settings.llm_base_url:
-        raise RuntimeError("LLM_BASE_URL is required for an OpenAI-compatible Llama endpoint")
+        raise RuntimeError("LLM_BASE_URL is required for an OpenAI-compatible endpoint")
     from langchain_openai import ChatOpenAI
 
     return ChatOpenAI(

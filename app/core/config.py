@@ -36,8 +36,8 @@ class Settings(BaseSettings):
     @classmethod
     def validate_llm_provider(cls, value: str) -> str:
         normalized = value.strip().lower()
-        if normalized not in {"openai", "gemini", "llama"}:
-            raise ValueError("LLM_PROVIDER must be openai, gemini, or llama")
+        if normalized not in {"openai", "gemini", "llama", "groq"}:
+            raise ValueError("LLM_PROVIDER must be openai, gemini, llama, or groq")
         return normalized
 
     @field_validator("chunk_overlap")

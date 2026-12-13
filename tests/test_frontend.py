@@ -185,3 +185,26 @@ def test_missing_provider_key_is_explained(monkeypatch):
 
     assert not app.exception
     assert any("GOOGLE_API_KEY" in message.value for message in app.warning)
+
+
+def test_anonymous_session_sends_the_internal_api_key(monkeypatch):
+    observed_headers = []
+    monkeypatch.setenv("STREAMLIT_INTERNAL_API_KEY", "private-test-key")
+    monkeypatch.delenv("UI_PREVIEW_MODE", raising=False)
+
+    def fake_request(method, url, **kwargs):
+        observed_headers.append(kwargs.get("headers", {}))
+        payload = (
+            {"access_token": "test-token", "user": {"full_name": "Srija", "email": "srija@example.com"}}
+            if url.endswith("/api/auth/anonymous-session")
+            else {}
+        )
+        return SimpleNamespace(ok=True, status_code=200, json=lambda: payload)
+
+    monkeypatch.setattr(requests, "request", fake_request)
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "frontend" / "app.py"))
+
+    app.run()
+
+    assert not app.exception
+    assert observed_headers[0]["X-Streamlit-Internal-Key"] == "private-test-key"

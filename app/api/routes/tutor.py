@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
-from google.api_core.exceptions import GoogleAPICallError
+from google.api_core.exceptions import GoogleAPICallError, ResourceExhausted
 from openai import OpenAIError
 
 from app.agents.graph import tutor_graph
@@ -70,6 +70,12 @@ def _run_graph(**state):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    except ResourceExhausted as exc:
+        logger.warning("The configured AI provider quota was exceeded")
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Google AI quota exceeded. Check your Google AI Studio quota and billing, then retry.",
+        ) from exc
     except (GoogleAPICallError, OpenAIError) as exc:
         logger.exception("The configured AI provider failed to handle a tutor request")
         raise HTTPException(

@@ -36,6 +36,7 @@ def missing_provider_setting():
         "gemini": "GOOGLE_API_KEY",
         "openai": "OPENAI_API_KEY",
         "llama": "LLM_BASE_URL",
+        "groq": "LLM_API_KEY",
     }.get(provider)
     if setting_name is None:
         return None
