@@ -6,13 +6,16 @@ The Streamlit Cloud app serves the UI and the FastAPI endpoints from one process
 
 1. Select `SRIJABHAVANA/EduMate-AI`, branch `main`, and set the entry point to `streamlit_app.py`.
 2. Keep Python 3.12 selected. The root `requirements.txt` installs the UI and backend packages.
-3. In the app's Secrets settings, add the model provider key. Gemini is the default:
+3. In the app's Secrets settings, configure a model provider. For Groq:
 
    ```toml
-   GOOGLE_API_KEY = "your-key"
+   LLM_PROVIDER = "groq"
+   LLM_MODEL = "openai/gpt-oss-20b"
+   LLM_BASE_URL = "https://api.groq.com/openai/v1"
+   LLM_API_KEY = "your-rotated-groq-key"
    ```
 
-   Keep the key in Streamlit Secrets; never commit it or paste it into source code. To use OpenAI instead, set `LLM_PROVIDER = "openai"` and add `OPENAI_API_KEY`.
+   Keep provider keys in Streamlit Secrets; never commit them or paste them into source code. For Gemini, set `LLM_PROVIDER = "gemini"`, `LLM_MODEL = "gemini-3.8-flash"`, and `GOOGLE_API_KEY`. For OpenAI, set `LLM_PROVIDER = "openai"` and `OPENAI_API_KEY`. The `streamlit_app.py` entry point loads these provider settings from Streamlit Secrets before starting FastAPI.
 4. Remove `UI_PREVIEW_MODE` or set `UI_PREVIEW_MODE = "false"` to enable the backend-backed pages.
 5. Open the app and check the dashboard. PDF, tutoring, quiz, notes, and flashcard actions need a valid provider key.
 

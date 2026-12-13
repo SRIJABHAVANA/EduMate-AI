@@ -6,19 +6,19 @@ from pathlib import Path
 
 import streamlit as st
 from fastapi import FastAPI
+from streamlit.errors import StreamlitSecretNotFoundError
 from starlette.routing import Mount
+
+from app.core.streamlit_config import apply_provider_secrets
+
+try:
+    apply_provider_secrets(st.secrets)
+except StreamlitSecretNotFoundError:
+    pass
 
 os.environ.setdefault("ENVIRONMENT", "streamlit")
 os.environ.setdefault("LLM_PROVIDER", "gemini")
 os.environ.setdefault("LLM_MODEL", "gemini-3.8-flash")
-
-# Load Google API key from Streamlit Secrets
-try:
-    google_api_key = st.secrets.get("GOOGLE_API_KEY", "")
-    if google_api_key:
-        os.environ["GOOGLE_API_KEY"] = str(google_api_key).strip()
-except Exception:
-    pass
 
 os.environ.setdefault("API_BASE_URL", f"http://127.0.0.1:{os.getenv('PORT', '8501')}")
 if not os.environ.get("SECRET_KEY"):

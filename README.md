@@ -9,7 +9,7 @@ See [architecture.md](./architecture.md) for the architecture diagram, component
 - Multi-PDF uploads, processing status, authenticated PDF preview/download/delete, PyPDF page extraction, chunking, and per-user Chroma collections.
 - Retrieval-augmented answers cite source file/page, persist conversational turns, and decline unsupported document questions.
 - LangGraph routes requests to retrieval, answer/evaluation, summarization, quiz, notes, flashcard, and general tutor nodes.
-- OpenAI, Google Gemini, and OpenAI-compatible Llama servers are selected with environment variables.
+- OpenAI, Google Gemini, Groq, and OpenAI-compatible Llama servers are selected with environment variables.
 - JWT authentication and user-owned resources; SQL stores accounts, document metadata, conversation history, quiz attempts, and flashcards.
 - Local development uses a shared demo profile to skip the sign-in screen. The API still requires bearer tokens; demo-session issuance is limited to loopback clients and disabled in production.
 - Optional OCR for scanned PDFs. It requires the packages in `requirements-ocr.txt` plus Poppler and Tesseract installed on the host.
@@ -40,7 +40,7 @@ LLM_MODEL=gpt-4o-mini
 OPENAI_API_KEY=your-key
 ```
 
-For Gemini, set `LLM_PROVIDER=gemini`, `LLM_MODEL=gemini-3.8-flash`, and `GOOGLE_API_KEY`. For a self-hosted Llama server, set `LLM_PROVIDER=llama`, `LLM_MODEL` to its served model name, `LLM_BASE_URL` to its OpenAI-compatible `/v1` endpoint, and `LLM_API_KEY` if required. Do not commit `.env`.
+For Gemini, set `LLM_PROVIDER=gemini`, `LLM_MODEL=gemini-3.8-flash`, and `GOOGLE_API_KEY`. For Groq, set `LLM_PROVIDER=groq`, `LLM_MODEL` to a model available to your account, `LLM_BASE_URL=https://api.groq.com/openai/v1`, and `LLM_API_KEY`. For a self-hosted Llama server, set `LLM_PROVIDER=llama`, `LLM_MODEL` to its served model name, `LLM_BASE_URL` to its OpenAI-compatible `/v1` endpoint, and `LLM_API_KEY` if required. Do not commit `.env`.
 
 Run the API and UI in separate PowerShell terminals:
 
